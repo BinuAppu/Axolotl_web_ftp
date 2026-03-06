@@ -1,0 +1,385 @@
+{% extends "base.html" %}
+
+{% block title %}Manage - Axolotl WebFTP{% endblock %}
+
+{% block content %}
+<h1 style="margin-bottom: 2rem;">Admin Management</h1>
+
+<div class="tabs" style="display: flex; gap: 1rem; margin-bottom: 2rem;">
+    <a href="{{ url_for('manage_users', tab='manage') }}"
+        class="actions-btn tab-btn {% if active_tab != 'logs' %}active{% endif %}" style="text-decoration: none;">
+        <i class="fas fa-users-cog"></i> Manage Users & Teams
+    </a>
+    <a href="{{ url_for('manage_users', tab='logs') }}"
+        class="actions-btn tab-btn {% if active_tab == 'logs' %}active{% endif %}" style="text-decoration: none;">
+        <i class="fas fa-clipboard-list"></i> Audit Logs
+    </a>
+</div>
+
+<div id="manageTab" class="{% if active_tab == 'logs' %}hidden{% endif %}">
+    <div class="dashboard-grid">
+        <!-- User Management Card -->
+        <div class="stat-card glass" style="grid-column: span 1.5;">
+            <div class="explorer-header">
+                <h3>Manage Users</h3>
+                <button class="actions-btn" onclick="document.getElementById('userModal').style.display='flex'">
+                    <i class="fas fa-user-plus"></i> New User
+                </button>
+            </div>
+            <div class="table-container">
+                <table class="file-list">
+                    <thead>
+                        <tr>
+                            <th>Username</th>
+                            <th>Role</th>
+                            <th>Teams</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for user in users %}
+                        <tr class="file-row">
+                            <td>{{ user.username }}</td>
+                            <td><span
+                                    style="font-size: 0.75rem; padding: 2px 8px; border-radius: 12px; background: rgba(139, 92, 246, 0.2); color: var(--primary-color);">{{
+                                    user.role }}</span></td>
+                            <td>
+                                {% for team in user.teams %}
+                                <div
+                                    style="display: inline-flex; align-items: center; background: rgba(255,255,255,0.05); padding: 2px 8px; border-radius: 4px; margin: 2px;">
+                                    <span style="color: var(--text-secondary); font-size: 0.8rem;">{{ team.name
+                                        }}</span>
+                                    <form action="{{ url_for('remove_from_team') }}" method="POST"
+                                        style="margin-left: 5px;">
+                                        <input type="hidden" name="user_id" value="{{ user.id }}">
+                                        <input type="hidden" name="team_id" value="{{ team.id }}">
+                                        <button type="submit"
+                                            style="background: none; border: none; color: #f87171; cursor: pointer; font-size: 0.7rem;"
+                                            title="Remove from Team">
+                                            <i class="fas fa-times"></i>
+                                        </button>
+                                    </form>
+                                </div>
+                                {% else %}
+                                -
+                                {% endfor %}
+                            </td>
+                            <td>
+                                <button class="actions-btn" title="Reset Password"
+                                    onclick="openResetModal('{{ user.id }}', '{{ user.username }}')">
+                                    <i class="fas fa-key"></i>
+                                </button>
+                                {% if user.username != 'Admin' %}
+                                <form action="{{ url_for('delete_user', user_id=user.id) }}" method="POST"
+                                    style="display: inline;">
+                                    <button type="submit" class="actions-btn" style="color: #f87171;"
+                                        onclick="return confirm('Are you sure?')">
+                                        <i class="fas fa-trash"></i>
+                                    </button>
+                                </form>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- System Settings Card -->
+        <div class="stat-card glass">
+            <h3>System Settings</h3>
+            <form action="{{ url_for('save_settings') }}" method="POST" style="margin-top: 1.5rem;">
+                <div class="form-group" style="margin-bottom: 1.5rem;">
+                    <label
+                        style="display: block; margin-bottom: 0.5rem; color: var(--text-secondary); font-size: 0.9rem;">Max
+                        File Size (MB)</label>
+                    <input type="number" name="max_file_size" class="form-input"
+                        value="{{ settings.get('max_file_size', '500') }}" required>
+                </div>
+                <div class="form-group" style="margin-bottom: 1.5rem;">
+                    <label
+                        style="display: block; margin-bottom: 0.5rem; color: var(--text-secondary); font-size: 0.9rem;">Allowed
+                        File Types (comma separated)</label>
+                    <input type="text" name="allowed_types" class="form-input"
+                        value="{{ settings.get('allowed_types', '') }}" placeholder="e.g. pdf,jpg,png (empty for all)">
+                </div>
+                <button type="submit" class="btn">Save & Apply</button>
+            </form>
+        </div>
+
+        <!-- Team Management Card -->
+        <div class="stat-card glass" style="grid-column: span 1.5;">
+            <div class="explorer-header">
+                <h3>Teams / Groups</h3>
+                <button class="actions-btn" onclick="document.getElementById('teamModal').style.display='flex'">
+                    <i class="fas fa-plus"></i> New Team
+                </button>
+            </div>
+            <div class="table-container">
+                <table class="file-list">
+                    <thead>
+                        <tr>
+                            <th>Team Name</th>
+                            <th>Members</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for team in teams %}
+                        <tr class="file-row">
+                            <td><i class="fas fa-users" style="color: var(--secondary-color); margin-right: 8px;"></i>
+                                {{
+                                team.name }}</td>
+                            <td>{{ team.members.count() }}</td>
+                            <td>
+                                <button class="actions-btn" title="Rename Team"
+                                    onclick="openRenameModal('{{ team.id }}', '{{ team.name }}')">
+                                    <i class="fas fa-edit"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="3" style="text-align: center; color: var(--text-secondary);">No teams created.
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <div style="margin-top: 2rem;">
+                <h4>Assign User to Team</h4>
+                <form action="{{ url_for('add_to_team') }}" method="POST"
+                    style="display: grid; grid-template-columns: 1fr 1fr auto; gap: 1rem; align-items: flex-end; margin-top: 1rem;">
+                    <div class="form-group" style="margin-bottom: 0;">
+                        <label
+                            style="font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 0.3rem; display: block;">User</label>
+                        <select name="user_id" class="form-input" required style="width: 100%;">
+                            <option value="">Select User</option>
+                            {% for user in users if user.username != 'Admin' %}
+                            <option value="{{ user.id }}">{{ user.username }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin-bottom: 0;">
+                        <label
+                            style="font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 0.3rem; display: block;">Team</label>
+                        <select name="team_id" class="form-input" required style="width: 100%;">
+                            <option value="">Select Team</option>
+                            {% for team in teams %}
+                            <option value="{{ team.id }}">{{ team.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <button type="submit" class="btn" style="padding: 0.7rem 2rem; width: auto;">Assign Member</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="logsTab" class="{% if active_tab != 'logs' %}hidden{% endif %}">
+    <div class="stat-card glass">
+        <h3>Audit & Activity Logs</h3>
+        <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1.5rem;">Recent system activity and
+            administrative actions.</p>
+        <div class="table-container" style="max-height: 600px; overflow-y: auto;">
+            <table class="file-list">
+                <thead>
+                    <tr>
+                        <th>Timestamp</th>
+                        <th>User</th>
+                        <th>Action</th>
+                        <th>Details</th>
+                        <th>IP Address</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% if logs %}
+                    {% for log in logs %}
+                    <tr class="file-row">
+                        <td style="white-space: nowrap; font-size: 0.85rem;">{{ log.timestamp.strftime('%Y-%m-%d
+                            %H:%M:%S') }}</td>
+                        <td style="font-weight: 600;">{{ log.user.username if log.user else 'System' }}</td>
+                        <td>
+                            <span
+                                style="font-size: 0.7rem; padding: 2px 8px; border-radius: 12px; background: rgba(255,255,255,0.05); color: var(--text-primary); border: 1px solid var(--glass-border);">
+                                {{ log.action.upper() }}
+                            </span>
+                        </td>
+                        <td style="font-size: 0.85rem; color: var(--text-secondary);">{{ log.details or '-' }}</td>
+                        <td style="font-size: 0.8rem; font-family: monospace; color: var(--primary-color);">{{
+                            log.ip_address }}</td>
+                    </tr>
+                    {% endfor %}
+                    {% else %}
+                    <tr>
+                        <td colspan="5" style="text-align: center; color: var(--text-secondary); padding: 5rem;">
+                            <i class="fas fa-clipboard-question"
+                                style="font-size: 2rem; display: block; margin-bottom: 1rem; opacity: 0.3;"></i>
+                            No logs found in the database.
+                        </td>
+                    </tr>
+                    {% endif %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- User Modal -->
+<div id="userModal" class="modal-overlay">
+    <div class="glass modal-content">
+        <h3 style="margin-bottom: 1.5rem;">Create New User</h3>
+        <form action="{{ url_for('create_user') }}" method="POST">
+            <div class="form-group">
+                <input type="text" name="username" class="form-input" placeholder="Username" required>
+            </div>
+            <div class="form-group">
+                <input type="password" name="password" class="form-input" placeholder="Password" required>
+            </div>
+            <div class="form-group">
+                <select name="role" class="form-input">
+                    <option value="FTPUser">FTPUser</option>
+                    <option value="Admin">Admin</option>
+                </select>
+            </div>
+            <div style="display: flex; gap: 1rem;">
+                <button type="submit" class="btn">Create User</button>
+                <button type="button" class="btn"
+                    style="background: var(--glass-bg); border: 1px solid var(--glass-border);"
+                    onclick="closeModals()">Cancel</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Team Modal -->
+<div id="teamModal" class="modal-overlay">
+    <div class="glass modal-content">
+        <h3 style="margin-bottom: 1.5rem;">Create New Team</h3>
+        <form action="{{ url_for('create_team') }}" method="POST">
+            <div class="form-group">
+                <input type="text" name="name" class="form-input" placeholder="Team Name" required>
+            </div>
+            <div style="display: flex; gap: 1rem;">
+                <button type="submit" class="btn">Create Team</button>
+                <button type="button" class="btn"
+                    style="background: var(--glass-bg); border: 1px solid var(--glass-border);"
+                    onclick="closeModals()">Cancel</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Reset Password Modal -->
+<div id="resetModal" class="modal-overlay">
+    <div class="glass modal-content">
+        <h3 style="margin-bottom: 0.5rem;">Reset Password</h3>
+        <p style="color: var(--text-secondary); margin-bottom: 1.5rem; font-size: 0.9rem;">Resetting password for:
+            <strong id="resetUsername" style="color: var(--text-primary);"></strong>
+        </p>
+        <form id="resetForm" method="POST">
+            <div class="form-group">
+                <input type="password" name="new_password" class="form-input" placeholder="New Password" required
+                    autofocus>
+            </div>
+            <div style="display: flex; gap: 1rem;">
+                <button type="submit" class="btn">Update Password</button>
+                <button type="button" class="btn"
+                    style="background: var(--glass-bg); border: 1px solid var(--glass-border);"
+                    onclick="closeModals()">Cancel</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Rename Team Modal -->
+<div id="renameTeamModal" class="modal-overlay">
+    <div class="glass modal-content">
+        <h3 style="margin-bottom: 1.5rem;">Rename Team</h3>
+        <form id="renameTeamForm" method="POST">
+            <div class="form-group">
+                <input type="text" name="name" id="renameTeamInput" class="form-input" placeholder="New Team Name"
+                    required autofocus>
+            </div>
+            <div style="display: flex; gap: 1rem;">
+                <button type="submit" class="btn">Rename</button>
+                <button type="button" class="btn"
+                    style="background: var(--glass-bg); border: 1px solid var(--glass-border);"
+                    onclick="closeModals()">Cancel</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<style>
+    .modal-overlay {
+        display: none;
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: rgba(0, 0, 0, 0.6);
+        align-items: center;
+        justify-content: center;
+        z-index: 1000;
+    }
+
+    .modal-content {
+        padding: 2.5rem;
+        width: 100%;
+        max-width: 400px;
+        animation: modalIn 0.3s ease;
+    }
+
+    @keyframes modalIn {
+        from {
+            transform: translateY(20px);
+            opacity: 0;
+        }
+
+        to {
+            transform: translateY(0);
+            opacity: 1;
+        }
+    }
+</style>
+
+<script>
+    function switchTab(tabId) {
+        document.getElementById('manageTab').style.display = tabId === 'manage' ? 'block' : 'none';
+        document.getElementById('logsTab').style.display = tabId === 'logs' ? 'block' : 'none';
+
+        document.querySelectorAll('.tab-btn').forEach(btn => {
+            btn.classList.toggle('active', (tabId === 'manage' && btn.innerText.includes('Users')) || (tabId === 'logs' && btn.innerText.includes('Audit')));
+        });
+    }
+
+    function closeModals() {
+        document.querySelectorAll('.modal-overlay').forEach(m => m.style.display = 'none');
+    }
+
+    function openResetModal(userId, username) {
+        document.getElementById('resetUsername').innerText = username;
+        document.getElementById('resetForm').action = "/reset-password/" + userId;
+        document.getElementById('resetModal').style.display = 'flex';
+    }
+
+    function openRenameModal(teamId, teamName) {
+        document.getElementById('renameTeamInput').value = teamName;
+        document.getElementById('renameTeamForm').action = "/update-team/" + teamId;
+        document.getElementById('renameTeamModal').style.display = 'flex';
+    }
+
+    // Close on outside click
+    window.onclick = function (event) {
+        if (event.target.classList.contains('modal-overlay')) {
+            closeModals();
+        }
+    }
+</script>
+{% endblock %}

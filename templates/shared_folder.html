@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+
+{% block title %}Shared Folder - Axolotl WebFTP{% endblock %}
+
+{% block content %}
+<div class="dashboard-header">
+    <h1 style="font-size: 1.5rem; margin-bottom: 2rem;">Shared Folder: {{ folder_name }}</h1>
+</div>
+
+<div class="file-explorer glass">
+    <div class="explorer-header">
+        <div class="breadcrumb" style="display: flex; align-items: center; gap: 0.5rem;">
+            <a href="{{ url_for('shared_file', token=token) }}"
+                style="color: var(--primary-color); text-decoration: none;"><i class="fas fa-folder-open"></i> Root</a>
+            {% if current_path %}
+            <span style="color: var(--text-secondary);">/</span>
+            <span style="color: var(--text-primary);">{{ current_path }}</span>
+            {% endif %}
+        </div>
+    </div>
+
+    <table class="file-list">
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>Modified</th>
+                <th>Size</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% if current_path %}
+            <tr class="file-row">
+                <td colspan="4">
+                    <a href="{{ url_for('shared_file', token=token, path=('/'.join(current_path.split('/')[:-1]) if '/' in current_path else '')) }}"
+                        style="color: var(--text-secondary); text-decoration: none;">
+                        <i class="fas fa-arrow-up"></i> ...
+                    </a>
+                </td>
+            </tr>
+            {% endif %}
+
+            {% for item in items %}
+            <tr class="file-row">
+                <td>
+                    <div class="file-name">
+                        <i class="file-icon fas {% if item.is_dir %}fa-folder{% else %}fa-file{% endif %}"
+                            style="color: {% if item.is_dir %}#fbbf24{% else %}#94a3b8{% endif %};"></i>
+                        {% if item.is_dir %}
+                        <a href="{{ url_for('shared_file', token=token, path=item.path) }}"
+                            style="color: var(--text-primary); text-decoration: none;">
+                            {{ item.name }}
+                        </a>
+                        {% else %}
+                        <span>{{ item.name }}</span>
+                        {% endif %}
+                    </div>
+                </td>
+                <td>{{ item.mtime }}</td>
+                <td>{{ item.size if not item.is_dir else '-' }}</td>
+                <td>
+                    {% if not item.is_dir %}
+                    <a href="{{ url_for('shared_file', token=token, path=item.path) }}" class="actions-btn"
+                        title="Download">
+                        <i class="fas fa-download"></i>
+                    </a>
+                    {% endif %}
+                </td>
+            </tr>
+            {% else %}
+            <tr>
+                <td colspan="4" style="text-align: center; padding: 3rem; color: var(--text-secondary);">
+                    This folder is empty.
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

@@ -1,0 +1,224 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - Axolotl WebFTP{% endblock %}
+
+{% block content %}
+<div class="dashboard-header">
+    <h1 style="font-size: 1.5rem; margin-bottom: 2rem;">Welcome, {{ user.username }}</h1>
+</div>
+
+<!-- Top Section: Status -->
+<div class="dashboard-grid">
+    <div class="stat-card glass">
+        <div class="stat-title"><i class="fas fa-file"></i> {% if user.role == 'Admin' %}System Files{% else %}Total
+            Files{% endif %}</div>
+        <div class="stat-value">{{ total_files }}</div>
+    </div>
+    <div class="stat-card glass">
+        <div class="stat-title"><i class="fas fa-database"></i> {% if user.role == 'Admin' %}System Storage{% else
+            %}Utilized Size{% endif %}</div>
+        <div class="stat-value">{{ total_size }}</div>
+    </div>
+    {% if user.role == 'Admin' %}
+    <div class="stat-card glass">
+        <div class="stat-title"><i class="fas fa-user-shield"></i> System Mode</div>
+        <div class="stat-value">Admin Dashboard</div>
+    </div>
+    {% endif %}
+</div>
+
+<!-- Teams Folders -->
+{% if teams %}
+<div style="margin-bottom: 2rem;">
+    <h3 style="margin-bottom: 1rem; font-size: 1rem; color: var(--text-secondary);">Your Locations</h3>
+    <div class="dashboard-grid" style="grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));">
+        <!-- Home Option -->
+        <a href="{{ url_for('dashboard', view='home') }}"
+            class="stat-card glass {% if view == 'home' %}active-location{% endif %}"
+            style="padding: 1rem; display: flex; align-items: center; gap: 1rem; text-decoration: none;">
+            <i class="fas fa-house" style="color: var(--primary-color);"></i>
+            <span>My Home</span>
+        </a>
+
+        {% for team in teams %}
+        <a href="{{ url_for('dashboard', view='team', team=team.name) }}"
+            class="stat-card glass {% if view == 'team' and team_name == team.name %}active-location{% endif %}"
+            style="padding: 1rem; display: flex; align-items: center; gap: 1rem; text-decoration: none;">
+            <i class="fas fa-users" style="color: var(--secondary-color);"></i>
+            <span>{{ team.name }}</span>
+        </a>
+        {% endfor %}
+    </div>
+</div>
+{% endif %}
+
+<style>
+    .active-location {
+        border-color: var(--primary-color) !important;
+        background: rgba(139, 92, 246, 0.1) !important;
+    }
+</style>
+
+<!-- Bottom Section: File Explorer -->
+<div class="file-explorer glass">
+    <div class="explorer-header">
+        <div class="breadcrumb" style="display: flex; align-items: center; gap: 0.5rem;">
+            {% if view == 'team' %}
+            <span style="color: var(--secondary-color); font-weight: 600;"><i class="fas fa-users"></i> {{ team_name
+                }}</span>
+            {% else %}
+            <span style="color: var(--primary-color); font-weight: 600;"><i class="fas fa-house"></i> Home</span>
+            {% endif %}
+
+            {% if current_path %}
+            <span style="color: var(--text-secondary);">/</span>
+            <span style="color: var(--text-primary);">{{ current_path }}</span>
+            {% endif %}
+        </div>
+
+        <div class="explorer-actions" style="display: flex; gap: 1rem;">
+            <button class="actions-btn" onclick="document.getElementById('folderModal').style.display='flex'">
+                <i class="fas fa-folder-plus"></i> New Folder
+            </button>
+            <form action="{{ url_for('upload_file') }}" method="POST" enctype="multipart/form-data" id="uploadForm">
+                <input type="hidden" name="path" value="{{ current_path }}">
+                <input type="hidden" name="view" value="{{ view }}">
+                <input type="hidden" name="team" value="{{ team_name }}">
+                <input type="file" name="file" id="fileInput" style="display: none;"
+                    onchange="document.getElementById('uploadForm').submit()">
+                <button type="button" class="actions-btn"
+                    style="background: var(--accent-gradient); border: none; color: white;"
+                    onclick="document.getElementById('fileInput').click()">
+                    <i class="fas fa-cloud-upload-alt"></i> Upload File
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <table class="file-list">
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>Uploaded</th>
+                <th>Size</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% if current_path %}
+            <tr class="file-row">
+                <td colspan="4">
+                    <a href="{{ url_for('dashboard', view=view, team=team_name, path=('/'.join(current_path.split('/')[:-1]) if '/' in current_path else '')) }}"
+                        style="color: var(--text-secondary); text-decoration: none;">
+                        <i class="fas fa-arrow-up"></i> ...
+                    </a>
+                </td>
+            </tr>
+            {% endif %}
+
+            {% for item in items %}
+            <tr class="file-row">
+                <td>
+                    <div class="file-name">
+                        <i class="file-icon fas {% if item.is_dir %}fa-folder{% else %}fa-file{% endif %}"
+                            style="color: {% if item.is_dir %}#fbbf24{% else %}#94a3b8{% endif %};"></i>
+                        {% if item.is_dir %}
+                        <a href="{{ url_for('dashboard', view=view, team=team_name, path=(current_path + '/' + item.name if current_path else item.name)) }}"
+                            style="color: var(--text-primary); text-decoration: none;">
+                            {{ item.name }}
+                        </a>
+                        {% else %}
+                        <span>{{ item.name }}</span>
+                        {% endif %}
+                    </div>
+                </td>
+                <td>{{ item.mtime }}</td>
+                <td>{{ item.size if not item.is_dir else '-' }}</td>
+                <td>
+                    <a href="{{ url_for('download_file', filename=(current_path + '/' + item.name if current_path else item.name)) }}"
+                        class="actions-btn" title="Download">
+                        <i class="fas fa-download"></i>
+                    </a>
+                    <!-- Share Folder/File Option -->
+                    <button class="actions-btn" title="Share"
+                        onclick="shareItem('{{ current_path }}', '{{ item.name }}')">
+                        <i class="fas fa-link"></i>
+                    </button>
+                </td>
+            </tr>
+            {% else %}
+            <tr>
+                <td colspan="4" style="text-align: center; padding: 3rem; color: var(--text-secondary);">
+                    This folder is empty.
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<!-- Folder Modal -->
+<div id="folderModal"
+    style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); align-items: center; justify-content: center; z-index: 1000;">
+    <div class="glass" style="padding: 2rem; width: 300px;">
+        <h3 style="margin-bottom: 1rem;">New Folder</h3>
+        <form action="{{ url_for('create_folder') }}" method="POST">
+            <input type="hidden" name="path" value="{{ current_path }}">
+            <input type="hidden" name="view" value="{{ view }}">
+            <input type="hidden" name="team" value="{{ team_name }}">
+            <input type="text" name="folder_name" class="form-input" placeholder="Folder name" required autofocus
+                style="margin-bottom: 1rem;">
+            <div style="display: flex; gap: 1rem;">
+                <button type="submit" class="btn">Create</button>
+                <button type="button" class="btn"
+                    style="background: var(--glass-bg); border: 1px solid var(--glass-border);"
+                    onclick="document.getElementById('folderModal').style.display='none'">Cancel</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Share Modal -->
+<div id="shareModal"
+    style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); align-items: center; justify-content: center; z-index: 1000;">
+    <div class="glass" style="padding: 2rem; width: 400px;">
+        <h3 style="margin-bottom: 1.5rem;">Share Link Generated</h3>
+        <input type="text" id="shareLinkInput" class="form-input" readonly style="margin-bottom: 1.5rem;">
+        <div style="display: flex; gap: 1rem;">
+            <button class="btn" onclick="copyShareLink()">Copy Link</button>
+            <button class="btn" style="background: var(--glass-bg); border: 1px solid var(--glass-border);"
+                onclick="document.getElementById('shareModal').style.display='none'">Close</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    function shareItem(path, filename) {
+        fetch('{{ url_for("share_file") }}', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body: `path=${encodeURIComponent(path)}&filename=${encodeURIComponent(filename)}&view=${encodeURIComponent('{{ view }}')}&team=${encodeURIComponent('{{ team_name }}')}`
+        })
+            .then(response => response.json())
+            .then(data => {
+                if (data.status === 'success') {
+                    document.getElementById('shareLinkInput').value = data.link;
+                    document.getElementById('shareModal').style.display = 'flex';
+                } else {
+                    alert('Error: ' + data.message);
+                }
+            });
+    }
+
+    function copyShareLink() {
+        const input = document.getElementById('shareLinkInput');
+        input.select();
+        input.setSelectionRange(0, 99999);
+        navigator.clipboard.writeText(input.value).then(() => {
+            alert('Link copied to clipboard!');
+        });
+    }
+</script>
+{% endblock %}

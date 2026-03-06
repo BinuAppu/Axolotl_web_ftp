@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+
+{% block title %}Shared Links - Axolotl WebFTP{% endblock %}
+
+{% block content %}
+<h1 style="margin-bottom: 2rem;">Shared by Me</h1>
+
+<div class="file-explorer glass">
+    <table class="file-list">
+        <thead>
+            <tr>
+                <th>Item Name</th>
+                <th>Created At</th>
+                <th>Share Link (Public)</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for link in links %}
+            <tr class="file-row">
+                <td>
+                    <div class="file-name">
+                        <i class="fas {% if link.is_folder %}fa-folder{% else %}fa-file{% endif %}"
+                            style="color: {% if link.is_folder %}#fbbf24{% else %}#94a3b8{% endif %}; margin-right: 12px;"></i>
+                        {{ link.file_path.split('/')[-1] }}
+                    </div>
+                </td>
+                <td style="color: var(--text-secondary); font-size: 0.85rem;">{{ link.created_at.strftime('%Y-%m-%d
+                    %H:%M') }}</td>
+                <td>
+                    <div style="display: flex; align-items: center; gap: 0.5rem;">
+                        <code
+                            style="background: rgba(255,255,255,0.05); padding: 6px 12px; border-radius: 6px; font-size: 0.75rem; border: 1px solid var(--glass-border); flex: 1;">
+                            {{ url_for('shared_file', token=link.token, _external=True) }}
+                        </code>
+                        <button class="actions-btn" title="Copy Link"
+                            onclick="copyToClipboard('{{ url_for('shared_file', token=link.token, _external=True) }}')">
+                            <i class="fas fa-copy"></i>
+                        </button>
+                    </div>
+                </td>
+                <td>
+                    <form action="{{ url_for('delete_share', share_id=link.id) }}" method="POST"
+                        style="display: inline;">
+                        <button type="submit" class="actions-btn" style="color: #f87171;" title="Stop Sharing"
+                            onclick="return confirm('Stop sharing this item?')">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </form>
+                </td>
+            </tr>
+            {% else %}
+            <tr>
+                <td colspan="4" style="text-align: center; padding: 4rem; color: var(--text-secondary);">
+                    <i class="fas fa-link-slash"
+                        style="font-size: 2rem; display: block; margin-bottom: 1rem; opacity: 0.3;"></i>
+                    You haven't shared any files yet.
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<script>
+    function copyToClipboard(text) {
+        navigator.clipboard.writeText(text).then(() => {
+            alert('Link copied to clipboard!');
+        });
+    }
+</script>
+{% endblock %}

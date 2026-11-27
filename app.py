@@ -1,12 +1,20 @@
 import os
 import secrets
-from datetime import datetime
-from flask import Flask, render_template, redirect, url_for, request, flash, send_from_directory, jsonify
+import json
+import logging
+import re
+import time
+import uuid
+from datetime import datetime, timezone
+from logging.handlers import BaseRotatingHandler
+from pathlib import Path
+from flask import Flask, render_template, redirect, url_for, request, flash, send_from_directory, jsonify, g, has_request_context
 from flask_login import LoginManager, login_user, logout_user, login_required, current_user
 from werkzeug.security import generate_password_hash, check_password_hash
 from dotenv import load_dotenv
 from models import db, User, TeamsGroup, SharedLink, user_teams, SystemSetting, AuditLog
 from functools import wraps
+from sqlalchemy import event
 
 load_dotenv()
 
@@ -14,6 +22,174 @@ app = Flask(__name__)
 app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'default-secret-key')
 app.config['MAX_CONTENT_LENGTH'] = 500 * 1024 * 1024  # Default 500MB limit
 app.config['UPLOAD_FOLDER'] = os.getenv('FTP_ROOT', 'FTPFolder')
+app.config['STIX_LOG_FILE'] = os.getenv('STIX_LOG_FILE', 'log.stix')
+app.config['STIX_LOG_MAX_BYTES'] = 10 * 1024 * 1024
+
+
+class StixRotatingHandler(BaseRotatingHandler):
+    """Write one STIX bundle per line and archive it when it reaches 10 MB."""
+
+    def __init__(self, filename, max_bytes):
+        self.max_bytes = max_bytes
+        super().__init__(filename, mode='a', encoding='utf-8', delay=True)
+
+    def should_rollover(self, message):
+        if not self.stream:
+            self.stream = self._open()
+        if os.path.getsize(self.baseFilename) == 0:
+            return False
+        encoded_size = len((message + self.terminator).encode('utf-8'))
+        return self.stream.tell() + encoded_size > self.max_bytes
+
+    def do_rollover(self):
+        if self.stream:
+            self.stream.close()
+            self.stream = None
+
+        if os.path.exists(self.baseFilename) and os.path.getsize(self.baseFilename) > 0:
+            timestamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_%f')
+            archive = Path(self.baseFilename).with_name(
+                f"{Path(self.baseFilename).stem}_{timestamp}{Path(self.baseFilename).suffix}"
+            )
+            counter = 1
+            while archive.exists():
+                archive = Path(self.baseFilename).with_name(
+                    f"{Path(self.baseFilename).stem}_{timestamp}_{counter}{Path(self.baseFilename).suffix}"
+                )
+                counter += 1
+            os.replace(self.baseFilename, archive)
+
+    def emit(self, record):
+        try:
+            message = self.format(record)
+            if self.should_rollover(message):
+                self.do_rollover()
+            if not self.stream:
+                self.stream = self._open()
+            self.stream.write(message + self.terminator)
+            self.flush()
+        except Exception:
+            self.handleError(record)
+
+
+STIX_LOGGER = logging.getLogger('axolotl.stix')
+
+
+def configure_stix_logging():
+    log_path = Path(app.config['STIX_LOG_FILE']).expanduser()
+    if not log_path.is_absolute():
+        log_path = Path.cwd() / log_path
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+
+    handler = StixRotatingHandler(str(log_path), app.config['STIX_LOG_MAX_BYTES'])
+    handler.setFormatter(logging.Formatter('%(message)s'))
+    STIX_LOGGER.setLevel(logging.INFO)
+    STIX_LOGGER.propagate = False
+    STIX_LOGGER.addHandler(handler)
+
+
+configure_stix_logging()
+
+
+_SENSITIVE_NAME = re.compile(r'(password|passwd|secret|token|authorization|cookie|api[-_]?key|csrf)', re.I)
+
+
+def _redact_mapping(values):
+    return {
+        str(key): '[REDACTED]' if _SENSITIVE_NAME.search(str(key)) else value
+        for key, value in values.items()
+    }
+
+
+def _request_body():
+    if request.mimetype == 'multipart/form-data':
+        return {'form': _redact_mapping(request.form.to_dict()), 'files': list(request.files.keys())}
+    if request.is_json:
+        try:
+            value = request.get_json(silent=True)
+            return _redact_mapping(value) if isinstance(value, dict) else value
+        except Exception:
+            return '[UNREADABLE_JSON]'
+    if request.content_length and request.content_length <= 65536:
+        raw = request.get_data(cache=True)
+        return raw.decode('utf-8', errors='replace')
+    return '[OMITTED_OR_EMPTY]'
+
+
+def _sql_parameters(parameters):
+    if parameters is None:
+        return None
+    if isinstance(parameters, dict):
+        return _redact_mapping(parameters)
+    if isinstance(parameters, (list, tuple)):
+        return [{'type': type(value).__name__, 'length': len(str(value))} for value in parameters]
+    return {'type': type(parameters).__name__, 'length': len(str(parameters))}
+
+
+def _emit_stix_request(response=None, exception=None):
+    if not has_request_context() or g.get('_stix_logged'):
+        return
+    g._stix_logged = True
+    now = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+    event_id = f"x-axolotl-http-request--{uuid.uuid4()}"
+    try:
+        username = current_user.username if current_user.is_authenticated else None
+    except Exception:
+        username = None
+
+    request_headers = _redact_mapping(dict(request.headers))
+    response_headers = _redact_mapping(dict(response.headers)) if response else {}
+    event_object = {
+        'type': 'x-axolotl-http-request',
+        'spec_version': '2.1',
+        'id': event_id,
+        'created': now,
+        'modified': now,
+        'name': 'Axolotl WebFTP HTTP request',
+        'x_event_kind': 'http_request',
+        'x_request_method': request.method,
+        'x_request_url': request.url,
+        'x_request_endpoint': request.endpoint,
+        'x_request_query': request.args.to_dict(flat=False),
+        'x_request_headers': request_headers,
+        'x_request_body': _request_body(),
+        'x_remote_address': request.remote_addr,
+        'x_user_agent': request.user_agent.string,
+        'x_authenticated_user': username,
+        'x_response_status': response.status_code if response else 500,
+        'x_response_headers': response_headers,
+        'x_duration_ms': round((time.perf_counter() - g.get('_stix_started_at', time.perf_counter())) * 1000, 3),
+        'x_sql_queries': g.get('_stix_sql_queries', []),
+    }
+    if exception:
+        event_object['x_exception'] = {'type': type(exception).__name__, 'message': str(exception)}
+
+    bundle = {
+        'type': 'bundle',
+        'id': f"bundle--{uuid.uuid4()}",
+        'objects': [event_object],
+    }
+    STIX_LOGGER.info(json.dumps(bundle, ensure_ascii=False, separators=(',', ':'), default=str))
+
+
+def _install_sql_capture():
+    with app.app_context():
+        engine = db.engine
+
+        @event.listens_for(engine, 'before_cursor_execute')
+        def _before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+            context._axolotl_sql_started = time.perf_counter()
+
+        @event.listens_for(engine, 'after_cursor_execute')
+        def _after_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+            if has_request_context():
+                g.setdefault('_stix_sql_queries', []).append({
+                    'statement': statement,
+                    'parameters': _sql_parameters(parameters),
+                    'executemany': executemany,
+                    'rowcount': cursor.rowcount,
+                    'duration_ms': round((time.perf_counter() - getattr(context, '_axolotl_sql_started', time.perf_counter())) * 1000, 3),
+                })
 
 # --- Helper Functions ---
 def log_action(user_id, action, details=None):
@@ -36,6 +212,7 @@ app.config['SQLALCHEMY_DATABASE_URI'] = "sqlite:///axolotl_webftp.db"
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
 db.init_app(app)
+_install_sql_capture()
 
 def load_system_settings():
     with app.app_context():
@@ -91,6 +268,24 @@ def check_initial_setup():
         return False
 
 # --- Routes ---
+
+@app.before_request
+def start_stix_request_logging():
+    g._stix_started_at = time.perf_counter()
+    g._stix_sql_queries = []
+
+
+@app.after_request
+def finish_stix_request_logging(response):
+    _emit_stix_request(response=response)
+    return response
+
+
+@app.teardown_request
+def finish_stix_request_on_error(exception):
+    if exception:
+        _emit_stix_request(exception=exception)
+
 
 @app.before_request
 def before_request():
